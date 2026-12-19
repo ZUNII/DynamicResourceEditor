@@ -99,9 +99,19 @@ addEventHandler("editor:receiveFiles", root, function(filesList)
 end)
 
 addEvent("editor:receiveContent", true)
-addEventHandler("editor:receiveContent", root, function(content, res, file)
+addEventHandler("editor:receiveContent", root, function(content, res, file, hash)
     if not editorBrowser then return end
-    executeBrowserJavascript(editorBrowser, "setEditorContent(" .. toJSON(content or ""):sub(2, -2) .. ", " .. toJSON(file):sub(2, -2) .. ", " .. toJSON(res):sub(2, -2) .. ");")
+    content = content or ""
+    -- send big files in pieces: one huge executeBrowserJavascript call does not reliably arrive
+    executeBrowserJavascript(editorBrowser, "window.contentBuffer = [];")
+    local pos, len = 1, #content
+    while pos <= len do
+        local cut = math.min(pos + 16000, len + 1)
+        while cut <= len and cut > pos + 1 and content:byte(cut) >= 0x80 and content:byte(cut) < 0xC0 do cut = cut - 1 end -- never split a UTF-8 character
+        executeBrowserJavascript(editorBrowser, "contentBuffer.push(" .. toJSON(content:sub(pos, cut - 1)):sub(2, -2) .. ");")
+        pos = cut
+    end
+    executeBrowserJavascript(editorBrowser, "setEditorContent(contentBuffer.join(''), " .. toJSON(file):sub(2, -2) .. ", " .. toJSON(res):sub(2, -2) .. ", " .. toJSON(hash or ""):sub(2, -2) .. ");")
 end)
 
 addEvent("editor:receiveLogs", true)
@@ -151,31 +161,6 @@ addEventHandler("editor:onEditorStatus", root, function(text, color)
     if editorBrowser then executeBrowserJavascript(editorBrowser, "updateStatus('"..text.."', '"..color.."')") end
 end)
 
-local saveBuffer = ""
-addEvent("editor:onRequestSave", true)
-addEventHandler("editor:onRequestSave", root, function(res, file, chunk, currentChunk, totalChunks, autoRestart)
-    if currentChunk == 1 then saveBuffer = chunk else saveBuffer = saveBuffer .. chunk end
-    if currentChunk == totalChunks then
-        local finalContent = saveBuffer
-        saveBuffer = ""
-        setTimer(function()
-            if file and string.find(file, "%.lua$") then
-                local func, err = loadstring(finalContent)
-                if not func then
-                    executeBrowserJavascript(editorBrowser, "updateStatus('SYNTAX ERROR', '#ff5252'); actionComplete();")
-                    return
-                end
-            end
-            
-            triggerServerEvent("editor:saveFile", localPlayer, res, file, finalContent)
-            
-            if editorBrowser then
-                executeBrowserJavascript(editorBrowser, "updateStatus('Saved Successfully', '#4CAF50'); actionComplete();")
-            end
-        end, 50, 1)
-    end
-end)
-
 addEvent("editor:onRequestClose", true)
 addEventHandler("editor:onRequestClose", root, function() toggleEditor(false) end)
 
@@ -204,7 +189,29 @@ addEvent("editor:requestContent", true)
 addEventHandler("editor:requestContent", root, function(res, file) triggerServerEvent("editor:requestContent", localPlayer, res, file) end)
 
 addEvent("editor:saveFile", true)
-addEventHandler("editor:saveFile", root, function(res, file, content) triggerServerEvent("editor:saveFile", localPlayer, res, file, content) end)
+addEventHandler("editor:saveFile", root, function(res, file, content, autoRestart, baseHash, force)
+    if type(file) == "string" and file:find("%.lua$") then
+        local func, err = loadstring(content)
+        if not func then
+            executeBrowserJavascript(editorBrowser, string.format("onSaveFailed(%s, %s, %s);",
+                toJSON(res):sub(2, -2), toJSON(file):sub(2, -2), toJSON(tostring(err)):sub(2, -2)))
+            return
+        end
+    end
+    -- CEF passes event arguments as strings
+    triggerServerEvent("editor:saveFile", localPlayer, res, file, content, tostring(autoRestart) ~= "false", baseHash or "", force == "1")
+end)
+
+-- Server -> CEF: save result for the conflict check
+addEvent("editor:saveConflict", true)
+addEventHandler("editor:saveConflict", root, function(res, file)
+    if editorBrowser then executeBrowserJavascript(editorBrowser, string.format("onSaveConflict(%s, %s);", toJSON(res):sub(2, -2), toJSON(file):sub(2, -2))) end
+end)
+
+addEvent("editor:fileSaved", true)
+addEventHandler("editor:fileSaved", root, function(res, file, hash)
+    if editorBrowser then executeBrowserJavascript(editorBrowser, string.format("onFileSaved(%s, %s, %s);", toJSON(res):sub(2, -2), toJSON(file):sub(2, -2), toJSON(hash):sub(2, -2))) end
+end)
 
 addEvent("editor:createFile", true)
 addEventHandler("editor:createFile", root, function(res, file) triggerServerEvent("editor:createFile", localPlayer, res, file) end)
@@ -220,6 +227,17 @@ addEventHandler("editor:renameFile", root, function(res, old, new) triggerServer
 
 addEvent("editor:moveFile", true)
 addEventHandler("editor:moveFile", root, function(sRes, sFile, tRes, tFile) triggerServerEvent("editor:moveFile", localPlayer, sRes, sFile, tRes, tFile) end)
+
+addEvent("editor:resourceAction", true)
+addEventHandler("editor:resourceAction", root, function(res, action) triggerServerEvent("editor:resourceAction", localPlayer, res, action) end)
+
+addEvent("editor:requestAllFiles", true)
+addEventHandler("editor:requestAllFiles", root, function() triggerServerEvent("editor:requestAllFiles", localPlayer) end)
+
+addEvent("editor:receiveAllFiles", true)
+addEventHandler("editor:receiveAllFiles", root, function(list)
+    if editorBrowser and type(list) == "table" then executeBrowserJavascript(editorBrowser, "receiveAllFiles(" .. toJSON(list):sub(2, -2) .. ");") end
+end)
 
 addEvent("editor:requestLogs", true)
 addEventHandler("editor:requestLogs", root, function() triggerServerEvent("editor:requestLogs", localPlayer) end)
@@ -251,9 +269,9 @@ local function getDistanceToRay(px, py, pz, rx1, ry1, rz1, rx2, ry2, rz2)
 end
 
 local function findMarkerTarget(cx, cy, cz, ex, ey, ez)
-    local bestDist = 999999
+    local bestScore = math.huge
     local chosenElement = nil
-    
+
     local markerCandidates = {}
     for _, marker in ipairs(getElementsByType("marker")) do 
         table.insert(markerCandidates, marker) 
@@ -273,12 +291,14 @@ local function findMarkerTarget(cx, cy, cz, ex, ey, ez)
         if isElement(el) then
             local px, py, pz = getElementPosition(el)
             local distFromCam = getDistanceBetweenPoints3D(cx, cy, cz, px, py, pz)
-            if distFromCam < 500 then
+            if distFromCam < 1000 then
                 local rayDist = getDistanceToRay(px, py, pz, cx, cy, cz, ex, ey, ez)
-                local size = tonumber(getElementData(el, "size")) or 2.25
-                local threshold = math.max(3.5, size * 1.8)
-                if rayDist <= threshold and rayDist < bestDist then
-                    bestDist = rayDist
+                local size = tonumber(getElementData(el, "size")) or (getElementType(el) == "marker" and getMarkerSize(el)) or 2.25
+                -- tolerance grows with distance (~1.5 degrees of aim) so far markers stay clickable
+                local threshold = math.max(3.5, size * 1.8, distFromCam * 0.026)
+                local score = rayDist / threshold
+                if score <= 1 and score < bestScore then
+                    bestScore = score
                     chosenElement = el
                 end
             end
@@ -383,7 +403,7 @@ onSelectionClick = function()
     local len = math.sqrt(dirX*dirX + dirY*dirY + dirZ*dirZ)
     if len > 0 then dirX, dirY, dirZ = dirX/len, dirY/len, dirZ/len else dirX, dirY, dirZ = 0, 1, 0 end
 
-    local rayEndDist = 500
+    local rayEndDist = 1000
     local ex, ey, ez = cx + (dirX * rayEndDist), cy + (dirY * rayEndDist), cz + (dirZ * rayEndDist)
 
     local targetElement = findMarkerTarget(cx, cy, cz, ex, ey, ez)

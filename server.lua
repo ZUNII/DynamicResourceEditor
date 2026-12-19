@@ -7,15 +7,15 @@ local allowedExtensions = {
     ["dff"] = true, ["txd"] = true, ["col"] = true, ["ifp"] = true, ["wav"] = true, ["mp3"] = true
 }
 
-local CURRENT_VERSION = 3.0
-local CURRENT_VERSION_NUM = 3.0
+local CURRENT_VERSION = "3.1"
+local CURRENT_VERSION_NUM = 3.1
 local GITHUB_RAW_URL = "https://raw.githubusercontent.com/ZUNII/DynamicResourceEditor/main/"
 
 local FILES_TO_UPDATE = {
     "server.lua", "client.lua", "meta.xml", "web/editor.html", 
-    "web/codemirror.min.css", "web/material-darker.min.css", "web/codemirror.min.js", "web/lua.min.js", 
-    "web/dialog.min.css", "web/dialog.min.js", "web/searchcursor.min.js", "web/search.min.js", 
-    "web/clike.min.js", "web/xml.min.js"
+    "web/codemirror.min.css", "web/material-darker.min.css", "web/codemirror.min.js", "web/lua.min.js",
+    "web/dialog.css", "web/dialog.js", "web/searchcursor.js", "web/search.js",
+    "web/clike.js", "web/xml.js"
 }
 
 -- ==========================================
@@ -62,13 +62,17 @@ local function detectResourceTags(resName, resElement)
     local isMap = (getResourceInfo(resElement, "type") == "map")
     local isScript = false
     local isShader = false
+    local files = {}
 
     local meta = xmlLoadFile(":" .. resName .. "/meta.xml")
     if meta then
+        table.insert(files, "meta.xml")
         for _, node in ipairs(xmlNodeGetChildren(meta)) do
             local name = xmlNodeGetName(node)
-            local src = (xmlNodeGetAttribute(node, "src") or ""):lower()
-            
+            local rawSrc = xmlNodeGetAttribute(node, "src")
+            if rawSrc and isExtensionAllowed(rawSrc) then table.insert(files, rawSrc) end
+            local src = (rawSrc or ""):lower()
+
             if name == "map" or src:match("%.map$") then isMap = true end
             if name == "script" or src:match("%.lua$") then isScript = true end
             if src:match("%.fx$") or src:match("%.hlsl$") then isShader = true end
@@ -83,9 +87,12 @@ local function detectResourceTags(resName, resElement)
     return {
         isMap = isMap,
         isScript = isScript and not isMap,
-        isShader = isShader
+        isShader = isShader,
+        files = files
     }
 end
+
+local tagsCache = {}
 
 local function sendResourceList(clientRef)
     if not isElement(clientRef) then return end
@@ -93,14 +100,17 @@ local function sendResourceList(clientRef)
     local accessLevel = isAdmin and "editor" or "readonly"
 
     local resList = {}
-    for _, res in ipairs(getResources()) do 
+    for _, res in ipairs(getResources()) do
         local name = getResourceName(res)
-        local tags = detectResourceTags(name, res)
+        -- shortcut: cache is only cleared by DRE actions, files edited outside DRE keep old tags until DRE restarts
+        local tags = tagsCache[name] or detectResourceTags(name, res)
+        tagsCache[name] = tags
         table.insert(resList, { 
             name = name, 
             isMap = tags.isMap, 
             isScript = tags.isScript, 
-            isShader = tags.isShader 
+            isShader = tags.isShader,
+            running = getResourceState(res) == "running"
         })
     end
     table.sort(resList, function(a, b) return a.name < b.name end)
@@ -216,19 +226,46 @@ local function updateMeta(resName, action, fileName, oldFileName)
     xmlUnloadFile(meta)
 end
 
+-- Refresh only the touched resource instead of scanning every resource on the server
+local function refreshResource(resName)
+    tagsCache[resName] = nil
+    refreshResources(false, getResourceFromName(resName) or nil)
+end
+
 local function finishAction(client, targetRes, msg)
-    refreshResources(false)
+    refreshResource(targetRes)
     if msg then outputChatBox(msg, client, 0, 255, 0) end
     triggerClientEvent(client, "editor:actionComplete", client)
     triggerClientEvent(client, "editor:syncDirectory", client, targetRes)
 end
 
+local function readFileContent(path)
+    local file = fileOpen(path, true)
+    if not file then return nil end
+    local size = fileGetSize(file)
+    local content = size > 0 and fileRead(file, size) or ""
+    fileClose(file)
+    return content
+end
+
+local MAX_BACKUPS_PER_FILE = 20
+
+-- Keep only the newest backups of one file; older backup files are deleted and dropped from the backup list
+local function pruneBackups(resName, fileName)
+    dbQuery(function(qh)
+        local rows = dbPoll(qh, 0) or {}
+        for _, row in ipairs(rows) do
+            if row.extra ~= "" and fileExists(row.extra) then fileDelete(row.extra) end
+            dbExec(db, "UPDATE activity_logs SET extra = '' WHERE id = ?", row.id)
+        end
+    end, db, "SELECT id, extra FROM activity_logs WHERE action IN ('SAVE', 'DELETE') AND details = ? AND extra != '' ORDER BY id DESC LIMIT -1 OFFSET ?", resName .. "/" .. fileName, MAX_BACKUPS_PER_FILE)
+end
+
 local function createBackup(resName, fileName)
     local path = ":" .. resName .. "/" .. fileName
     if fileExists(path) then
-        local file = fileOpen(path, true)
-        local content = fileRead(file, fileGetSize(file))
-        fileClose(file)
+        local content = readFileContent(path)
+        if not content then return nil end
 
         local t = getRealTime()
         local ts = string.format("%04d_%02d_%02d_%02d%02d%02d", t.year+1900, t.month+1, t.monthday, t.hour, t.minute, t.second)
@@ -266,9 +303,12 @@ local function downloadFile(index, newVersion, player)
                     triggerClientEvent(player, "editor:onEditorStatus", player, string.format("Updating (%d/%d): %s", index, #FILES_TO_UPDATE, fileName), "#2196F3")
                 end
                 outputChatBox("[Updater] Downloaded: " .. fileName, player or root, 200, 200, 200)
-                downloadFile(index + 1, newVersion, player)
+                return downloadFile(index + 1, newVersion, player)
             end
         end
+        -- shortcut: files already written stay replaced, a failed update can leave a mixed install until it is re-run
+        outputChatBox("[Updater] Failed to download " .. fileName .. " (error " .. tostring(errorNo) .. "). Update aborted.", player or root, 255, 50, 50)
+        if isElement(player) then triggerClientEvent(player, "editor:actionComplete", player) end
     end)
 end
 
@@ -306,6 +346,40 @@ addEventHandler("editor:requestResources", root, function()
     sendResourceList(client)
 end)
 
+-- Every editable file of every resource as "resource/file", for the quick open dialog
+addEvent("editor:requestAllFiles", true)
+addEventHandler("editor:requestAllFiles", root, function()
+    local out = {}
+    for _, res in ipairs(getResources()) do
+        local name = getResourceName(res)
+        local tags = tagsCache[name] or detectResourceTags(name, res)
+        tagsCache[name] = tags
+        for _, f in ipairs(tags.files) do table.insert(out, name .. "/" .. f) end
+    end
+    triggerClientEvent(client, "editor:receiveAllFiles", client, out)
+end)
+
+addEvent("editor:resourceAction", true)
+addEventHandler("editor:resourceAction", root, function(resName, action)
+    local clientRef = client
+    if not isPlayerAdmin(clientRef) then
+        return sendError(clientRef, "Read-Only: You need to be an ACL Admin to start/stop resources!")
+    end
+    local res = getResourceFromName(resName)
+    if not res then return sendError(clientRef, "Resource not found: " .. tostring(resName)) end
+    local ok
+    if action == "start" then ok = startResource(res, true)
+    elseif action == "stop" then ok = stopResource(res)
+    elseif action == "restart" then ok = restartResource(res)
+    else return sendError(clientRef, "Unknown action.") end
+    if not ok then return sendError(clientRef, "Could not " .. action .. " " .. resName .. " (check debugscript / ACL).") end
+    addLog(clientRef, action:upper(), resName)
+    outputChatBox("DRE: " .. action .. " " .. resName, clientRef, 0, 255, 0)
+    triggerClientEvent(clientRef, "editor:actionComplete", clientRef)
+    -- start/stop finish on a later frame, so report the new state shortly after
+    setTimer(sendResourceList, 500, 1, clientRef)
+end)
+
 addEvent("editor:requestFiles", true)
 addEventHandler("editor:requestFiles", root, function(resName)
     local clientRef = client
@@ -340,16 +414,16 @@ addEventHandler("editor:requestContent", root, function(resName, fileName)
         end
         local content = (size > 0) and fileRead(file, size) or ""
         fileClose(file)
-        triggerClientEvent(clientRef, "editor:receiveContent", clientRef, content, resName, fileName)
+        triggerClientEvent(clientRef, "editor:receiveContent", clientRef, content, resName, fileName, md5(content))
     else
         sendError(clientRef, "File not found.")
     end
 end)
 
 addEvent("editor:saveFile", true)
-addEventHandler("editor:saveFile", root, function(resName, fileName, content)
+addEventHandler("editor:saveFile", root, function(resName, fileName, content, autoRestart, baseHash, force)
     local clientRef = client
-    if not isPlayerAdmin(clientRef) then 
+    if not isPlayerAdmin(clientRef) then
         return sendError(clientRef, "Read-Only: You need to be an ACL Admin to save files!")
     end
     if not isExtensionAllowed(fileName) then
@@ -358,16 +432,29 @@ addEventHandler("editor:saveFile", root, function(resName, fileName, content)
     if isResourceZipped(resName) then
         return sendError(clientRef, "Resource is zipped! Unzip it on the server to save files.")
     end
-    local bPath = createBackup(resName, fileName)
     local path = ":" .. resName .. "/" .. fileName
+    -- someone else changed the file since this client loaded it: ask before overwriting
+    if not force and type(baseHash) == "string" and baseHash ~= "" and fileExists(path) then
+        local current = readFileContent(path)
+        if current and md5(current) ~= baseHash then
+            triggerClientEvent(clientRef, "editor:saveConflict", clientRef, resName, fileName)
+            return triggerClientEvent(clientRef, "editor:actionComplete", clientRef)
+        end
+    end
+    local bPath = createBackup(resName, fileName)
     if fileExists(path) then fileDelete(path) end
     local file = fileCreate(path)
     if file then
         fileWrite(file, content)
         fileClose(file)
         addLog(clientRef, "SAVE", resName .. "/" .. fileName, bPath or "")
-        finishAction(clientRef, resName, "Saved: " .. fileName)
-    else 
+        if bPath then pruneBackups(resName, fileName) end
+        -- refreshing a running resource whose files changed makes MTA restart it, so skip it when auto-restart is off
+        if autoRestart then refreshResource(resName) else tagsCache[resName] = nil end
+        triggerClientEvent(clientRef, "editor:fileSaved", clientRef, resName, fileName, md5(content))
+        triggerClientEvent(clientRef, "editor:actionComplete", clientRef)
+        if fileName == "meta.xml" then triggerClientEvent(clientRef, "editor:syncDirectory", clientRef, resName) end
+    else
         sendError(clientRef, "Save failed.") 
     end
 end)
@@ -406,6 +493,7 @@ addEventHandler("editor:deleteFile", root, function(resName, fileName)
     if fileExists(path) and fileDelete(path) then
         updateMeta(resName, "remove", fileName)
         addLog(clientRef, "DELETE", resName .. "/" .. fileName, bPath or "")
+        if bPath then pruneBackups(resName, fileName) end
         finishAction(clientRef, resName, "Deleted: " .. fileName)
     end
 end)
@@ -425,11 +513,14 @@ addEventHandler("editor:copyFile", root, function(srcRes, srcFile, tgtRes, tgtFi
     if isResourceZipped(tgtRes) then return sendError(clientRef, "Target resource is zipped!") end
     local srcPath = ":" .. srcRes .. "/" .. srcFile
     local tgtPath = ":" .. tgtRes .. "/" .. tgtFile
-    if fileExists(tgtPath) then fileDelete(tgtPath) end
-    if fileExists(srcPath) and fileCopy(srcPath, tgtPath) then
+    if not fileExists(srcPath) then return sendError(clientRef, "Source file not found.") end
+    if fileExists(tgtPath) then createBackup(tgtRes, tgtFile) fileDelete(tgtPath) end
+    if fileCopy(srcPath, tgtPath) then
         updateMeta(tgtRes, "add", tgtFile)
         addLog(clientRef, "COPY", srcPath .. " -> " .. tgtPath)
-        finishAction(clientRef, tgtRes, "Copied file.")
+        finishAction(clientRef, tgtRes, "Copied " .. srcFile .. " to " .. tgtRes .. ".")
+    else
+        sendError(clientRef, "Copy failed: " .. srcFile)
     end
 end)
 
@@ -452,7 +543,7 @@ addEventHandler("editor:copyMultipleFiles", root, function(sourceResName, filesD
             local srcPath = ":" .. sourceResName .. "/" .. fileName
             local tgtPath = ":" .. targetResName .. "/" .. fileName
             if fileExists(srcPath) then
-                if fileExists(tgtPath) then fileDelete(tgtPath) end
+                if fileExists(tgtPath) then createBackup(targetResName, fileName) fileDelete(tgtPath) end
                 if fileCopy(srcPath, tgtPath) then
                     updateMeta(targetResName, "add", fileName)
                     count = count + 1
@@ -491,12 +582,17 @@ addEventHandler("editor:moveFile", root, function(srcRes, srcFile, tgtRes, tgtFi
     if not isExtensionAllowed(tgtFile) then
         return sendError(clientRef, "Target filetype not supported!")
     end
+    if srcFile == "meta.xml" then return sendError(clientRef, "meta.xml cannot be moved.") end
     if isResourceZipped(tgtRes) or isResourceZipped(srcRes) then return sendError(clientRef, "Resource is zipped!") end
-    if fileRename(":"..srcRes.."/"..srcFile, ":"..tgtRes.."/"..tgtFile) then 
+    if fileExists(":"..tgtRes.."/"..tgtFile) then return sendError(clientRef, tgtFile .. " already exists in " .. tgtRes .. "!") end
+    if fileRename(":"..srcRes.."/"..srcFile, ":"..tgtRes.."/"..tgtFile) then
         updateMeta(srcRes, "remove", srcFile)
         updateMeta(tgtRes, "add", tgtFile)
-        addLog(clientRef, "MOVE", srcFile .. " -> " .. tgtRes)
-        finishAction(clientRef, tgtRes, "Moved file.")
+        addLog(clientRef, "MOVE", srcRes .. "/" .. srcFile .. " -> " .. tgtRes)
+        refreshResource(tgtRes)
+        finishAction(clientRef, srcRes, "Moved " .. srcFile .. " to " .. tgtRes .. ".")
+    else
+        sendError(clientRef, "Move failed: " .. srcFile)
     end
 end)
 
@@ -517,7 +613,7 @@ addEventHandler("editor:requestBackups", root, function(resName)
     dbQuery(function(qh, ply)
         local res = dbPoll(qh, 0)
         triggerClientEvent(ply, "editor:receiveBackups", ply, res)
-    end, {clientRef}, db, "SELECT id, time, action, details, extra FROM activity_logs WHERE action IN ('SAVE', 'DELETE') AND details LIKE ? ORDER BY id DESC LIMIT 50", resName .. "/%")
+    end, {clientRef}, db, "SELECT id, time, action, details, extra FROM activity_logs WHERE action IN ('SAVE', 'DELETE') AND details LIKE ? AND extra != '' ORDER BY id DESC LIMIT 50", resName .. "/%")
 end)
 
 addEvent("editor:restoreBackup", true)

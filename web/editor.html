@@ -8,8 +8,12 @@
     <link rel="stylesheet" href="material-darker.min.css">
     <script src="codemirror.min.js"></script>
     <script src="lua.min.js"></script>
-    <script src="clike.min.js"></script> 
-    <script src="xml.js"></script> 
+    <script src="clike.js"></script>
+    <script src="xml.js"></script>
+    <link rel="stylesheet" href="dialog.css">
+    <script src="dialog.js"></script>
+    <script src="searchcursor.js"></script>
+    <script src="search.js"></script>
     
     <style>
         :root {
@@ -208,6 +212,8 @@
         }
         .tab-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: 8px; }
         .tab.active { background: var(--bg-editor); color: var(--text-main); border-top: 2px solid var(--accent); }
+        .tab-title-text.dirty { color: #ffb74d; font-style: italic; }
+        .tab-dirty-dot { color: #ffb74d; font-size: 18px; line-height: 1; margin: 0 6px 0 auto; flex-shrink: 0; }
         .tab-close { border-radius: 50%; width: 16px; height: 16px; text-align: center; line-height: 14px; font-size: 10px; flex-shrink: 0; }
         .tab-close:hover { background: #555; color: #ff5252; }
 
@@ -342,6 +348,28 @@
         .welcome-feature-text p { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
         .welcome-footer { padding: 14px 22px; background: var(--titlebar-bg); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
 
+        .cm-color-swatch { display: inline-block; width: 11px; height: 11px; margin: 0 3px; vertical-align: middle; border: 1px solid rgba(255,255,255,0.6); border-radius: 2px; cursor: pointer; }
+        #color-picker { position: fixed; z-index: 20001; display: none; background: var(--toolbar-bg); border: 1px solid var(--border); border-radius: 4px; padding: 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.7); font-size: 11px; color: var(--text-main); }
+        .color-picker-row { display: flex; gap: 10px; }
+        #color-wheel-box { position: relative; width: 150px; height: 150px; cursor: crosshair; border-radius: 50%; flex-shrink: 0;
+            background: radial-gradient(closest-side, #fff, rgba(255,255,255,0)), conic-gradient(from 90deg, red, yellow, lime, cyan, blue, magenta, red); }
+        #marker-preview { border: 1px solid var(--border); border-radius: 3px; }
+        #color-wheel-dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 2px #000; pointer-events: none; }
+        #color-picker label { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+        #color-picker label span { width: 38px; flex-shrink: 0; }
+        #color-picker input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
+        #color-preview { height: 18px; margin-top: 8px; border: 1px solid var(--border); border-radius: 2px; text-align: center; line-height: 16px; font-family: monospace; text-shadow: 0 0 2px #000; color: #fff; }
+
+        .drag-ghost { position: fixed; top: 0; left: 0; z-index: 20000; pointer-events: none; padding: 5px 10px; font-size: 12px; background: var(--accent); color: #fff; border-radius: 3px; opacity: 0.9; box-shadow: 0 4px 12px rgba(0,0,0,0.6); white-space: nowrap; }
+        .list-item.drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; }
+
+        .res-state { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); opacity: 0.5; flex-shrink: 0; }
+        .res-state.running { background: #4CAF50; opacity: 1; box-shadow: 0 0 4px #4CAF50; }
+        .quickopen-item { padding: 5px 8px; font-size: 12px; cursor: pointer; border-radius: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .quickopen-item .qo-res { color: var(--text-muted); }
+        .quickopen-item.active, .quickopen-item:hover { background: var(--accent); color: #fff; }
+        .quickopen-item.active .qo-res, .quickopen-item:hover .qo-res { color: rgba(255,255,255,0.8); }
+
         .context-menu { position: absolute; background: var(--toolbar-bg); border: 1px solid var(--border); display: none; flex-direction: column; z-index: 1000; padding: 4px 0; min-width: 150px; }
         .context-menu-item { padding: 8px 12px; font-size: 12px; cursor: pointer; color: var(--text-main);}
         .context-menu-item:hover { background: var(--accent); color: #fff; }
@@ -409,6 +437,7 @@
                         <div onclick="insertTemplate('exprot')">Explosion Rotation Marker</div>
                         <div onclick="insertTemplate('rotmod')">Rotation Modifier Marker</div>
                         <div onclick="insertTemplate('revblow')">Reverse Blow Marker</div>
+                        <div onclick="insertTemplate('fix')">Fix Marker</div>
                     </div>
                 </div>
 
@@ -539,6 +568,7 @@
                 <div class="settings-row"><label>Save Active File</label><button class="keybind-btn" id="bind-save" onclick="startRebind('save')">Ctrl + S</button></div>
                 <div class="settings-row"><label>Close Active Tab</label><button class="keybind-btn" id="bind-closeTab" onclick="startRebind('closeTab')">Ctrl + W</button></div>
                 <div class="settings-row"><label>Format Code</label><button class="keybind-btn" id="bind-format" onclick="startRebind('format')">Alt + F</button></div>
+                <div class="settings-row"><label>Quick Open File</label><button class="keybind-btn" id="bind-quickOpen" onclick="startRebind('quickOpen')">Ctrl + P</button></div>
             </div>
 
             <div style="display:flex; justify-content:flex-end; margin-top:10px;">
@@ -586,42 +616,72 @@
 <div id="welcome-modal">
     <div class="welcome-card">
         <div class="welcome-header">
-            <h2>&#10024; Welcome to DRE v3.0</h2>
+            <h2>&#10024; Welcome to DRE v3.1</h2>
             <span style="font-size:11px; background:var(--accent); color:#fff; padding:3px 8px; border-radius:12px; font-weight:bold;">Changelog</span>
         </div>
         <div class="welcome-body">
             <div class="welcome-feature-item">
+                <div class="welcome-feature-icon">&#128190;</div>
+                <div class="welcome-feature-text">
+                    <h4>Safer Saving</h4>
+                    <p>Unsaved tabs are clearly marked and ask before closing. Saving detects when another admin changed the file in the meantime, Lua syntax is checked before saving, and Auto-Save / Auto-Restart now work.</p>
+                </div>
+            </div>
+            <div class="welcome-feature-item">
+                <div class="welcome-feature-icon">&#128194;</div>
+                <div class="welcome-feature-text">
+                    <h4>Drag &amp; Drop and Quick Open</h4>
+                    <p>Drag files onto another resource to copy them there. Press Ctrl+P to open any file of any resource by name. Open tabs are restored the next time you open the editor.</p>
+                </div>
+            </div>
+            <div class="welcome-feature-item">
                 <div class="welcome-feature-icon">&#127912;</div>
                 <div class="welcome-feature-text">
-                    <h4>Modernized User Interface & Customization</h4>
-                    <p>Updated Design: clean visual presentation, multiple new themes (including Cyberpunk, Synthwave '84, Monokai, and Dracula), and full color customization found directly in Preferences.</p>
+                    <h4>Color Picker &amp; Marker Preview</h4>
+                    <p>A color box appears behind r, g, b, a values in createMarker, setMarkerColor and tocolor. Pick a color on the wheel and the code updates live, with a preview of the marker type.</p>
                 </div>
             </div>
             <div class="welcome-feature-item">
-                <div class="welcome-feature-icon">&#9000;</div>
+                <div class="welcome-feature-icon">&#127919;</div>
                 <div class="welcome-feature-text">
-                    <h4>Customizable Keybinds & Enhanced UX</h4>
-                    <p>Integrated configurable hotkeys for streamlined workflow efficiency, alongside automated code formatting and intelligent editor shortcuts.</p>
+                    <h4>Object Selector &amp; Templates</h4>
+                    <p>Far away markers can now be selected. Inserted snippets and templates get numbered names so repeated inserts never overwrite each other. New "Fix Marker" template.</p>
                 </div>
             </div>
             <div class="welcome-feature-item">
-                <div class="welcome-feature-icon">&#10697;</div>
+                <div class="welcome-feature-icon">&#9881;</div>
                 <div class="welcome-feature-text">
-                    <h4>Quality of Life (QoL) Enhancements</h4>
-                    <p>Interactive resource category filter chips, an upgraded file transfer window with real-time search, filters, recent target suggestions, and dedicated icons for each relevant file format.</p>
-                </div>
-            </div>
-            <div class="welcome-feature-item">
-                <div class="welcome-feature-icon">&#128259;</div>
-                <div class="welcome-feature-text">
-                    <h4>Embedded Version Management</h4>
-                    <p>Seamless update synchronization integrated directly into the editor interface—eliminating the need for manual console commands.</p>
+                    <h4>Resources &amp; Tools</h4>
+                    <p>Running resources show a green dot; right-click a resource to start, stop or restart it. Rewritten Lua code formatter, working search (Ctrl+F) and FX highlighting, backups are limited to the newest 20 per file, faster saving and loading.</p>
                 </div>
             </div>
         </div>
         <div class="welcome-footer">
             <button class="btn-action" onclick="confirmChangelogUntilNextUpdate()">Got it! (Show again on next update)</button>
         </div>
+    </div>
+</div>
+
+<div id="color-picker">
+    <div class="color-picker-row">
+        <div id="color-wheel-box"><div id="color-wheel-dot"></div></div>
+        <canvas id="marker-preview" width="110" height="150" title="Marker preview"></canvas>
+    </div>
+    <label><span>Bright</span><input type="range" id="color-bright" min="0" max="100" oninput="onColorInput()"></label>
+    <label id="color-alpha-row"><span>Alpha</span><input type="range" id="color-alpha" min="0" max="255" oninput="onColorInput()"></label>
+    <div id="color-preview"></div>
+</div>
+
+<div id="res-context-menu" class="context-menu">
+    <div class="context-menu-item" data-act="start" onclick="resourceAction('start')">&#9654; Start</div>
+    <div class="context-menu-item" data-act="restart" onclick="resourceAction('restart')">&#10227; Restart</div>
+    <div class="context-menu-item" data-act="stop" onclick="resourceAction('stop')" style="color:#ff5252;">&#9632; Stop</div>
+</div>
+
+<div id="quickopen-modal" class="modal-overlay" style="position:fixed; align-items:flex-start; padding-top:12vh;">
+    <div class="modal-box" style="width: 520px;">
+        <input type="text" id="quickopen-input" class="modal-input" placeholder="Type to search files in all resources (e.g. race client)" oninput="renderQuickOpen()" onkeydown="onQuickOpenKey(event)">
+        <div id="quickopen-list" style="max-height: 340px; overflow-y: auto;"></div>
     </div>
 </div>
 
@@ -632,7 +692,7 @@
 </div>
 
 <script>
-    let CURRENT_DRE_VERSION = "3.0";
+    let CURRENT_DRE_VERSION = "3.1";
 
     let editor;
     let allResources = [];
@@ -700,6 +760,14 @@
         if (menu) menu.classList.toggle("show");
     }
 
+    // Number snippet identifiers after the highest one already in the file, so repeated inserts never collide
+    const SNIPPET_NAMES = /\b(jumpMarker|onJumpMarkerHit|marker|object|jMarker|tpMarker|bwMarker|sMarker|cMarker|Markers|MarkerHit|fix)(\d*)\b/g;
+    function numberSnippet(snippet, existingCode) {
+        let n = 1;
+        for (let m of existingCode.matchAll(SNIPPET_NAMES)) n = Math.max(n, (parseInt(m[2]) || 0) + 1);
+        return snippet.replace(SNIPPET_NAMES, "$1" + n);
+    }
+
     function insertTemplate(type) {
         if (!editor || !isCurrentUserAdmin) return;
         let snippet = "";
@@ -711,12 +779,42 @@
             snippet = `-- BW Bounce Marker\nlocal bwMarker = createMarker(0, 0, 0, "corona", 4.0, 0, 0, 0, 0)\naddEventHandler("onClientMarkerHit", bwMarker, function(hitPlayer)\n    if hitPlayer == localPlayer and isPedInVehicle(hitPlayer) then\n        local veh = getPedOccupiedVehicle(hitPlayer)\n        local vx, vy, vz = getElementVelocity(veh)\n        setElementVelocity(veh, -vx, -vy, -vz)\n    end\nend)\n`;
         } else if (type === "slowmo") {
             snippet = `-- SlowMo Marker\nlocal sMarker = createMarker(0, 0, 0, "corona", 2.25, 255, 255, 255, 255)\naddEventHandler("onClientMarkerHit", sMarker, function(hitPlayer)\n    if hitPlayer == localPlayer then setGameSpeed(0.4) end\nend)\n`;
+        } else if (type === "fix") {
+            snippet = `-- Fix Marker
+function Markers()
+	fix1 = createMarker(0, 0, 0, "corona", 2.25, 255, 255, 255, 0)
+end
+addEventHandler("onClientResourceStart", getResourceRootElement(getThisResource()), Markers)
+
+function MarkerHit(hitPlayer, matchingDimension)
+	if hitPlayer ~= localPlayer then return end
+	local vehicle = getPedOccupiedVehicle(hitPlayer)
+	if not vehicle then return end
+
+	--------------------------------------------------------------||
+
+	if source == fix1 then
+		setElementVelocity(vehicle, 0, 0, 0)
+		setVehicleTurnVelocity(vehicle, 0, 0, 0)
+	end
+
+	--[[
+            local x, y, z = getElementVelocity(vehicle)
+            local a, b, c = getVehicleTurnVelocity(vehicle)
+            outputChatBox("setElementVelocity(vehicle, " .. x .. ", " .. y .. ", " .. z .. ")")
+            outputChatBox("setVehicleTurnVelocity(vehicle, " .. a .. ", " .. b .. ", " .. c .. ")")
+        --]]
+
+	--------------------------------------------------------------||
+end
+addEventHandler("onClientMarkerHit", root, MarkerHit)
+`;
         } else {
             snippet = `-- Custom Template Marker\nlocal cMarker = createMarker(0, 0, 0, "corona", 2.25, 255, 255, 255, 255)\n`;
         }
         
         let doc = editor.getDoc();
-        doc.replaceRange("\n" + snippet, doc.getCursor());
+        doc.replaceRange("\n" + numberSnippet(snippet, doc.getValue()), doc.getCursor());
         document.getElementById("tpl-menu").classList.remove("show");
         editor.focus();
     }
@@ -751,6 +849,7 @@
         }
         if (!e.target.closest(".context-menu")) {
             document.getElementById("context-menu").style.display = "none";
+            document.getElementById("res-context-menu").style.display = "none";
         }
     });
 
@@ -796,7 +895,8 @@
     let keybinds = {
         save: { ctrl: true, alt: false, shift: false, key: "s" },
         closeTab: { ctrl: true, alt: false, shift: false, key: "w" },
-        format: { ctrl: false, alt: true, shift: false, key: "f" }
+        format: { ctrl: false, alt: true, shift: false, key: "f" },
+        quickOpen: { ctrl: true, alt: false, shift: false, key: "p" }
     };
     let recordingAction = null;
 
@@ -862,6 +962,9 @@
         } else if (checkKeyMatch(e, keybinds.closeTab)) {
             e.preventDefault(); e.stopPropagation();
             if (activeTabId) attemptCloseTab(activeTabId);
+        } else if (checkKeyMatch(e, keybinds.quickOpen)) {
+            e.preventDefault(); e.stopPropagation();
+            openQuickOpen();
         } else if (checkKeyMatch(e, keybinds.format)) {
             e.preventDefault(); e.stopPropagation();
             formatActiveFile();
@@ -927,18 +1030,18 @@
         copyText.select();
         document.execCommand("copy");
         updateStatus("Code copied!", "#4CAF50");
-        setTimeout(() => updateStatus("Ready", "#007acc"), 2000);
+        setTimeout(() => updateStatus("Ready"), 2000);
     }
 
     function insertInspectorCode(snippetId) {
         if (!isCurrentUserAdmin) return;
         let snippetElem = document.getElementById(snippetId);
         if(!snippetElem) return;
-        let code = snippetElem.value;
         let lastCodeTab = openTabs.slice().reverse().find(t => !t.isInspector);
         if(!lastCodeTab) return alert("No open script file to insert into!");
         switchTab(lastCodeTab.id);
         let doc = editor.getDoc();
+        let code = numberSnippet(snippetElem.value, doc.getValue());
         let lastLine = doc.lineCount();
         let currentText = doc.getValue();
         let prefix = (currentText.length > 0 && !currentText.endsWith("\n")) ? "\n\n" : "\n";
@@ -952,31 +1055,21 @@
         if(!editor || !activeTabId || !isCurrentUserAdmin) return;
         let tab = openTabs.find(t => t.id === activeTabId);
         if(!tab || tab.isInspector) return;
-
-        let code = editor.getValue();
-        let lines = code.split("\n");
-        let formatted = [];
-        let indent = 0;
-        let step = "    ";
-
-        for (let i = 0; i < lines.length; i++) {
-            let line = lines[i].trim();
-            if (line.length === 0) { formatted.push(""); continue; }
-            if (line.match(/^(end|until|else|elseif|\})/i)) { indent = Math.max(0, indent - 1); }
-            let pad = step.repeat(indent);
-            formatted.push(pad + line);
-            if (line.match(/^(function\b|local\s+function\b|if\b|for\b|while\b|repeat\b|else\b|elseif\b|do\b)/i) && !line.match(/\bend\s*$/i)) {
-                indent++;
-            } else if (line.endsWith("{") || (line.endsWith("(") && !line.includes(")"))) {
-                indent++;
-            }
+        if (!/\.lua$/i.test(tab.file)) {
+            updateStatus("Format Code only supports .lua files", "#ff9800");
+            return setTimeout(() => updateStatus("Ready"), 2000);
         }
 
-        let cur = editor.getCursor();
-        editor.setValue(formatted.join("\n"));
-        editor.setCursor(cur);
+        let code = editor.getValue();
+        let formatted = formatLuaCode(code);
+        if (formatted !== code) {
+            let cur = editor.getCursor(), scroll = editor.getScrollInfo();
+            editor.replaceRange(formatted, { line: 0, ch: 0 }, { line: editor.lastLine(), ch: editor.getLine(editor.lastLine()).length });
+            editor.setCursor(cur);
+            editor.scrollTo(scroll.left, scroll.top);
+        }
         updateStatus("Code formatted!", "#00897b");
-        setTimeout(() => updateStatus("Ready", "#007acc"), 2000);
+        setTimeout(() => updateStatus("Ready"), 2000);
     }
 
     function getModeForExt(fileName) {
@@ -987,21 +1080,25 @@
         return "lua";
     }
 
-    function setEditorContent(content, fileName, resName) {
+    function setEditorContent(content, fileName, resName, hash) {
         hideLoading();
         trackActiveResource(resName);
 
         let id = resName + "::" + fileName;
         let tab = openTabs.find(t => t.id === id);
 
+        // reopening a file with unsaved changes just shows them instead of throwing them away
+        if (tab && tab.isDirty) return switchTab(id);
+
         suppressDirty = true;
         if (!tab) {
-            tab = { id: id, res: resName, file: fileName, content: content, originalContent: content, isDirty: false };
+            tab = { id: id, res: resName, file: fileName, content: content, originalContent: content, isDirty: false, baseHash: hash };
             openTabs.push(tab);
             switchTab(id);
         } else {
             tab.content = content;
             tab.originalContent = content;
+            tab.baseHash = hash;
             tab.isDirty = false;
             if (activeTabId === id) {
                 editor.setValue(content);
@@ -1057,8 +1154,7 @@
         document.getElementById("module-toolbar").style.display = "flex";
         document.getElementById("inspector-wrapper").style.display = "none";
 
-        selectedResource = tab.res;
-        selectedFile = tab.file;
+        // selectedResource stays the resource shown in the file list, so sidebar actions never hit another resource
         trackActiveResource(tab.res);
 
         document.getElementById("file-info").innerText = `${tab.res}/${tab.file}`;
@@ -1088,13 +1184,14 @@
     }
 
     function renderTabs() {
+        saveOpenTabsList();
         let bar = document.getElementById("tabs-bar");
         bar.innerHTML = "";
         openTabs.forEach(t => {
             let d = document.createElement("div");
             d.className = "tab" + (t.id === activeTabId ? " active" : "");
-            let dot = t.isDirty ? " <span style='color:#9C27B0;'>●</span>" : "";
-            d.innerHTML = `<span class="tab-title-text">${t.file}${dot}</span><span class="tab-close" onclick="event.stopPropagation(); attemptCloseTab('${t.id}')">&#10005;</span>`;
+            let dot = t.isDirty ? "<span class='tab-dirty-dot' title='Unsaved changes'>●</span>" : "";
+            d.innerHTML = `<span class="tab-title-text${t.isDirty ? " dirty" : ""}">${t.file}</span>${dot}<span class="tab-close" onclick="event.stopPropagation(); attemptCloseTab('${t.id}')">&#10005;</span>`;
             d.onclick = () => switchTab(t.id);
             bar.appendChild(d);
         });
@@ -1134,11 +1231,29 @@
             if (rName.toLowerCase().includes(q) && doesResourceMatchCategory(res, activeCategoryFilter)) {
                 let div = document.createElement("div");
                 div.className = "list-item" + (selectedResource === rName ? " selected" : "");
-                div.innerText = rName;
+                let dot = document.createElement("span");
+                dot.className = "res-state" + (res.running ? " running" : "");
+                dot.title = res.running ? "Running" : "Stopped";
+                let label = document.createElement("span");
+                label.textContent = rName;
+                div.append(dot, label);
+                div.dataset.res = rName;
+                div.oncontextmenu = (e) => {
+                    e.preventDefault();
+                    if (!isCurrentUserAdmin) return;
+                    resMenuTarget = rName;
+                    document.getElementById("context-menu").style.display = "none";
+                    let menu = document.getElementById("res-context-menu");
+                    menu.querySelector("[data-act=start]").style.display = res.running ? "none" : "";
+                    menu.querySelector("[data-act=stop]").style.display = res.running ? "" : "none";
+                    menu.querySelector("[data-act=restart]").style.display = res.running ? "" : "none";
+                    menu.style.display = "flex"; menu.style.left = e.pageX + "px"; menu.style.top = e.pageY + "px";
+                };
                 div.onclick = () => {
                     selectedResource = rName;
                     trackActiveResource(rName);
-                    filterResources();
+                    list.querySelectorAll(".list-item.selected").forEach(el => el.classList.remove("selected"));
+                    div.classList.add("selected");
                     showLoading("Fetching...");
                     triggerMTA("editor:requestFiles", rName);
                 };
@@ -1204,9 +1319,433 @@
                 showLoading("Loading...");
                 triggerMTA("editor:requestContent", selectedResource, file);
             };
+            div.onmousedown = (e) => {
+                if (e.button === 0 && isCurrentUserAdmin) fileDrag = { file: file, x: e.clientX, y: e.clientY, ghost: null };
+            };
             list.appendChild(div);
         });
     }
+
+    // ==========================================
+    // INLINE COLOR SWATCHES (r, g, b[, a] in createMarker / setMarkerColor / tocolor)
+    // ==========================================
+    const COLOR_CALLS = { createMarker: 5, setMarkerColor: 1, tocolor: 0 }; // index of the r argument
+
+    // shortcut: only calls that open and close on one line are detected, extend the parser if multi-line calls are needed
+    function findColorCalls(text) {
+        let out = [], re = /\b(createMarker|setMarkerColor|tocolor)\s*\(/g, m;
+        while ((m = re.exec(text))) {
+            let args = [], depth = 0, start = re.lastIndex, i = start;
+            for (; i < text.length; i++) {
+                let c = text[i];
+                if (c === '"' || c === "'") { let q = c; i++; while (i < text.length && text[i] !== q) i += (text[i] === "\\") ? 2 : 1; }
+                else if ("({[".includes(c)) depth++;
+                else if (")}]".includes(c)) { if (depth === 0) break; depth--; }
+                else if (c === "," && depth === 0) { args.push([start, i]); start = i + 1; }
+            }
+            if (i >= text.length) continue;
+            args.push([start, i]);
+            let first = COLOR_CALLS[m[1]];
+            let parts = args.slice(first, first + 4).map(([s, e]) => {
+                let raw = text.slice(s, e);
+                let from = s + raw.length - raw.trimStart().length;
+                return { from: from, to: s + raw.trimEnd().length, val: raw.trim() };
+            });
+            if (parts.length < 3 || !parts.slice(0, 3).every(p => /^\d+$/.test(p.val) && +p.val <= 255)) continue;
+            let hasAlpha = parts.length === 4 && /^\d+$/.test(parts[3].val) && +parts[3].val <= 255;
+            let used = hasAlpha ? parts : parts.slice(0, 3);
+            // createMarker's 4th argument is the marker type, MTA defaults to "checkpoint"
+            let type = m[1] !== "createMarker" ? null : (args[3] ? text.slice(args[3][0], args[3][1]).trim().replace(/^["']|["']$/g, "").toLowerCase() : "checkpoint");
+            out.push({ from: used[0].from, to: used[used.length - 1].to, rgba: used.map(p => +p.val), hasAlpha: hasAlpha, type: type });
+        }
+        return out;
+    }
+
+    function rgbToHsv(r, g, b) {
+        r /= 255; g /= 255; b /= 255;
+        let max = Math.max(r, g, b), d = max - Math.min(r, g, b), h = 0;
+        if (d) h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        return [h * 60, max ? d / max : 0, max];
+    }
+
+    function hsvToRgb(h, s, v) {
+        let f = n => { let k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))); };
+        return [f(5), f(3), f(1)];
+    }
+
+    let colorMarks = [], colorScanTimer = null, colorPick = null, colorWheelDrag = false;
+
+    function scanColorWidgets() {
+        colorMarks.forEach(m => m.clear());
+        colorMarks = [];
+        let vp = editor.getViewport();
+        for (let ln = vp.from; ln < vp.to; ln++) {
+            let text = editor.getLine(ln);
+            if (!text || text.length > 2000) continue;
+            findColorCalls(text).forEach(c => {
+                let w = document.createElement("span");
+                w.className = "cm-color-swatch";
+                let a = c.hasAlpha ? c.rgba[3] / 255 : 1;
+                w.style.background = `linear-gradient(rgba(${c.rgba[0]},${c.rgba[1]},${c.rgba[2]},${a}), rgba(${c.rgba[0]},${c.rgba[1]},${c.rgba[2]},${a})), repeating-conic-gradient(#999 0 25%, #fff 0 50%) 0 0 / 6px 6px`;
+                w.title = "Pick color";
+                w.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); openColorPicker(w, ln, c.from); };
+                colorMarks.push(editor.setBookmark({ line: ln, ch: c.to }, { widget: w }));
+            });
+        }
+    }
+
+    function initColorWidgets() {
+        let queueScan = () => { clearTimeout(colorScanTimer); colorScanTimer = setTimeout(scanColorWidgets, 120); };
+        editor.on("viewportChange", queueScan);
+        editor.on("change", (cm, ch) => { if (ch.origin !== "*color") closeColorPicker(); queueScan(); });
+
+        // the hue/saturation wheel is drawn by CSS (conic + radial gradient), brightness is its own slider
+        let cv = document.getElementById("color-wheel-box"), R = 75;
+        let pickAt = (e) => {
+            let rect = cv.getBoundingClientRect(), dx = e.clientX - rect.left - R, dy = e.clientY - rect.top - R;
+            colorPick.h = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+            colorPick.s = Math.min(1, Math.sqrt(dx * dx + dy * dy) / R);
+            applyPickedColor();
+        };
+        cv.addEventListener("mousedown", (e) => { if (colorPick) { colorWheelDrag = true; pickAt(e); } });
+        document.addEventListener("mousemove", (e) => { if (colorWheelDrag && colorPick) pickAt(e); });
+        document.addEventListener("mouseup", () => { colorWheelDrag = false; });
+        document.addEventListener("mousedown", (e) => { if (colorPick && !e.target.closest("#color-picker")) closeColorPicker(); });
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeColorPicker(); });
+    }
+
+    function openColorPicker(anchor, line, from) {
+        if (!isCurrentUserAdmin) return;
+        let c = findColorCalls(editor.getLine(line)).find(x => x.from === from);
+        if (!c) return;
+        let [h, s, v] = rgbToHsv(c.rgba[0], c.rgba[1], c.rgba[2]);
+        colorPick = { line: line, from: from, h: h, s: s, v: v, a: c.hasAlpha ? c.rgba[3] : 255, hasAlpha: c.hasAlpha, type: c.type };
+        document.getElementById("marker-preview").style.display = c.type ? "block" : "none";
+        document.getElementById("color-bright").value = Math.round(v * 100);
+        document.getElementById("color-alpha").value = colorPick.a;
+        document.getElementById("color-alpha-row").style.display = c.hasAlpha ? "flex" : "none";
+        let p = document.getElementById("color-picker"), r = anchor.getBoundingClientRect();
+        p.style.display = "block";
+        p.style.left = Math.min(r.right + 8, window.innerWidth - p.offsetWidth - 4) + "px";
+        p.style.top = Math.max(4, Math.min(r.top, window.innerHeight - p.offsetHeight - 4)) + "px";
+        updateColorPickerView();
+    }
+
+    function onColorInput() {
+        if (!colorPick) return;
+        colorPick.v = document.getElementById("color-bright").value / 100;
+        colorPick.a = +document.getElementById("color-alpha").value;
+        applyPickedColor();
+    }
+
+    function updateColorPickerView() {
+        let [r, g, b] = hsvToRgb(colorPick.h, colorPick.s, colorPick.v), R = 75;
+        let dot = document.getElementById("color-wheel-dot");
+        dot.style.left = (R + Math.cos(colorPick.h * Math.PI / 180) * colorPick.s * R) + "px";
+        dot.style.top = (R + Math.sin(colorPick.h * Math.PI / 180) * colorPick.s * R) + "px";
+        let prev = document.getElementById("color-preview");
+        prev.style.background = `rgba(${r},${g},${b},${colorPick.a / 255})`;
+        prev.innerText = [r, g, b].concat(colorPick.hasAlpha ? [colorPick.a] : []).join(", ");
+        if (colorPick.type) drawMarkerPreview(colorPick.type, r, g, b, colorPick.a / 255);
+    }
+
+    // Rough 2D impression of how each MTA marker type looks in game
+    function drawMarkerPreview(type, r, g, b, a) {
+        let cv = document.getElementById("marker-preview"), ctx = cv.getContext("2d"), W = cv.width, H = cv.height, cx = W / 2;
+        let col = (alpha) => `rgba(${r},${g},${b},${alpha * a})`;
+        let bg = ctx.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, "#3a4656"); bg.addColorStop(0.72, "#1c2229"); bg.addColorStop(0.72, "#2f2a24"); bg.addColorStop(1, "#1d1a16");
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+        let groundY = H * 0.72 + 14;
+
+        if (type === "corona") {
+            let glow = ctx.createRadialGradient(cx, 62, 0, cx, 62, 48);
+            glow.addColorStop(0, col(1)); glow.addColorStop(0.25, col(0.85)); glow.addColorStop(1, col(0));
+            ctx.globalCompositeOperation = "lighter";
+            ctx.fillStyle = glow;
+            ctx.fillRect(0, 0, W, H);
+            ctx.globalCompositeOperation = "source-over";
+        } else if (type === "cylinder" || type === "checkpoint") {
+            let top = type === "checkpoint" ? 12 : groundY - 38, rx = 38, ry = 9;
+            let body = ctx.createLinearGradient(0, top, 0, groundY);
+            body.addColorStop(0, col(type === "checkpoint" ? 0 : 0.25)); body.addColorStop(1, col(0.6));
+            ctx.fillStyle = body;
+            ctx.beginPath();
+            ctx.ellipse(cx, top, rx, ry, 0, Math.PI, Math.PI * 2);
+            ctx.lineTo(cx + rx, groundY);
+            ctx.ellipse(cx, groundY, rx, ry, 0, 0, Math.PI);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = col(0.45);
+            ctx.beginPath(); ctx.ellipse(cx, groundY, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+        } else if (type === "ring") {
+            ctx.strokeStyle = col(0.9);
+            ctx.lineWidth = 9;
+            ctx.beginPath(); ctx.ellipse(cx, 66, 30, 42, 0, 0, Math.PI * 2); ctx.stroke();
+            ctx.strokeStyle = col(0.35);
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.ellipse(cx, 66, 22, 34, 0, 0, Math.PI * 2); ctx.stroke();
+        } else if (type === "arrow") {
+            let shade = ctx.createLinearGradient(cx - 24, 0, cx + 24, 0);
+            shade.addColorStop(0, col(0.55)); shade.addColorStop(0.5, col(1)); shade.addColorStop(1, col(0.55));
+            ctx.fillStyle = shade;
+            ctx.beginPath();
+            ctx.moveTo(cx - 9, 18); ctx.lineTo(cx + 9, 18); ctx.lineTo(cx + 9, 52); ctx.lineTo(cx + 24, 52);
+            ctx.lineTo(cx, 88); ctx.lineTo(cx - 24, 52); ctx.lineTo(cx - 9, 52);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        ctx.fillStyle = "rgba(255,255,255,0.75)";
+        ctx.font = "10px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(type, cx, H - 6);
+    }
+
+    function applyPickedColor() {
+        let c = findColorCalls(editor.getLine(colorPick.line) || "").find(x => x.from === colorPick.from);
+        if (!c) return closeColorPicker();
+        let [r, g, b] = hsvToRgb(colorPick.h, colorPick.s, colorPick.v);
+        let val = [r, g, b].concat(c.hasAlpha ? [colorPick.a] : []).join(", ");
+        // "*" origin merges a whole drag into one undo step
+        editor.replaceRange(val, { line: colorPick.line, ch: c.from }, { line: colorPick.line, ch: c.to }, "*color");
+        updateColorPickerView();
+    }
+
+    function closeColorPicker() {
+        colorPick = null;
+        colorWheelDrag = false;
+        document.getElementById("color-picker").style.display = "none";
+    }
+
+    // ==========================================
+    // RESOURCE START / STOP / RESTART
+    // ==========================================
+    let resMenuTarget = null;
+    function resourceAction(action) {
+        document.getElementById("res-context-menu").style.display = "none";
+        if (!resMenuTarget || !isCurrentUserAdmin) return;
+        showLoading(`${action[0].toUpperCase() + action.slice(1)}ing ${resMenuTarget}...`);
+        triggerMTA("editor:resourceAction", resMenuTarget, action);
+    }
+
+    // ==========================================
+    // QUICK OPEN (Ctrl+P)
+    // ==========================================
+    let quickOpenFiles = [], quickOpenIndex = 0, quickOpenMatches = [];
+
+    function openQuickOpen() {
+        let modal = document.getElementById("quickopen-modal"), input = document.getElementById("quickopen-input");
+        modal.style.display = "flex";
+        input.value = "";
+        quickOpenIndex = 0;
+        renderQuickOpen();
+        setTimeout(() => input.focus(), 30);
+        triggerMTA("editor:requestAllFiles");
+    }
+
+    function closeQuickOpen() { document.getElementById("quickopen-modal").style.display = "none"; }
+
+    function receiveAllFiles(list) {
+        quickOpenFiles = list || [];
+        if (document.getElementById("quickopen-modal").style.display === "flex") renderQuickOpen();
+    }
+
+    function renderQuickOpen() {
+        let words = document.getElementById("quickopen-input").value.toLowerCase().split(/\s+/).filter(Boolean);
+        quickOpenMatches = quickOpenFiles.filter(p => { let l = p.toLowerCase(); return words.every(w => l.includes(w)); }).slice(0, 60);
+        quickOpenIndex = Math.min(quickOpenIndex, Math.max(0, quickOpenMatches.length - 1));
+        let box = document.getElementById("quickopen-list");
+        box.innerHTML = "";
+        if (quickOpenFiles.length === 0) box.innerHTML = `<div style="padding:8px; color:var(--text-muted); font-size:12px;">Loading file list...</div>`;
+        quickOpenMatches.forEach((p, i) => {
+            let slash = p.indexOf("/");
+            let d = document.createElement("div");
+            d.className = "quickopen-item" + (i === quickOpenIndex ? " active" : "");
+            let name = document.createElement("span"); name.textContent = getFileIcon(p) + " " + p.slice(slash + 1) + "  ";
+            let res = document.createElement("span"); res.className = "qo-res"; res.textContent = p.slice(0, slash);
+            d.append(name, res);
+            d.onclick = () => pickQuickOpen(p);
+            box.appendChild(d);
+        });
+    }
+
+    function onQuickOpenKey(e) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            quickOpenIndex = Math.max(0, Math.min(quickOpenMatches.length - 1, quickOpenIndex + (e.key === "ArrowDown" ? 1 : -1)));
+            renderQuickOpen();
+            let active = document.querySelector("#quickopen-list .active");
+            if (active) active.scrollIntoView({ block: "nearest" });
+        } else if (e.key === "Enter") {
+            e.preventDefault();
+            if (quickOpenMatches[quickOpenIndex]) pickQuickOpen(quickOpenMatches[quickOpenIndex]);
+        } else if (e.key === "Escape") {
+            closeQuickOpen();
+        }
+    }
+
+    function pickQuickOpen(path) {
+        closeQuickOpen();
+        let slash = path.indexOf("/");
+        showLoading("Loading...");
+        triggerMTA("editor:requestContent", path.slice(0, slash), path.slice(slash + 1));
+    }
+
+    // ==========================================
+    // REMEMBER OPEN TABS
+    // ==========================================
+    let tabsRestored = false;
+    function saveOpenTabsList() {
+        if (!tabsRestored) return; // don't overwrite the saved list before it was restored
+        let active = openTabs.find(t => t.id === activeTabId);
+        let list = openTabs.filter(t => !t.isInspector).map(t => ({ res: t.res, file: t.file }));
+        try { localStorage.setItem("dre_open_tabs", JSON.stringify({ tabs: list, active: active && !active.isInspector ? active.id : null })); } catch (e) {}
+    }
+
+    // shortcut: reopens the files as they are on the server, unsaved edits are not kept across reconnects
+    function restoreOpenTabs() {
+        if (tabsRestored) return;
+        tabsRestored = true;
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem("dre_open_tabs") || "null"); } catch (e) {}
+        if (!saved || !saved.tabs) return;
+        // the active tab is requested last so it ends up in front
+        let ordered = saved.tabs.filter(t => t.res + "::" + t.file !== saved.active).concat(saved.tabs.filter(t => t.res + "::" + t.file === saved.active));
+        ordered.forEach(t => {
+            if (allResources.some(r => (typeof r === "object" ? r.name : r) === t.res)) triggerMTA("editor:requestContent", t.res, t.file);
+        });
+    }
+
+    // ==========================================
+    // LUA FORMATTER
+    // ==========================================
+    // Line based: strings and comments are blanked before counting block keywords and brackets,
+    // lines inside multi-line strings/comments are left untouched.
+    function formatLuaCode(code) {
+        // levels: one entry per indent level, holding how many openers of that line are still unclosed,
+        // so "foo(function()" opens one level, not two
+        let out = [], levels = [], longClose = null;
+        const step = "    ";
+        for (let rawLine of code.split("\n")) {
+            let line = rawLine.replace(/\r$/, "");
+            if (longClose) {
+                out.push(line); // inside a multi-line string/comment: keep as written
+                let idx = line.indexOf(longClose);
+                if (idx !== -1) {
+                    let rest = stripLua(line.slice(idx + longClose.length));
+                    longClose = rest.openLong;
+                    applyLuaTokens(rest.code, levels);
+                }
+                continue;
+            }
+            let trimmed = line.trim();
+            if (!trimmed) { out.push(""); continue; }
+            let stripped = stripLua(trimmed);
+            let indent = applyLuaTokens(stripped.code, levels);
+            out.push(step.repeat(indent) + trimmed);
+            longClose = stripped.openLong;
+        }
+        return out.join("\n");
+    }
+
+    // Updates the level stack for one line and returns the indent that line itself gets
+    function applyLuaTokens(code, levels) {
+        let tokens = code.match(/\b(function|then|do|repeat|end|until|else|elseif)\b|[(){}]/g) || [];
+        let pending = 0, lineIndent = null;
+        for (let t of tokens) {
+            let isClose = t === "end" || t === "until" || t === "else" || t === "elseif" || t === ")" || t === "}";
+            let isOpen = t === "function" || t === "then" || t === "do" || t === "repeat" || t === "else" || t === "(" || t === "{";
+            if (isClose) {
+                if (pending > 0) pending--;
+                else if (levels.length) { if (--levels[levels.length - 1] === 0) levels.pop(); }
+            }
+            if (isOpen) {
+                if (lineIndent === null) lineIndent = levels.length; // closers before the first opener dedent this line
+                pending++;
+            }
+        }
+        if (lineIndent === null) lineIndent = levels.length;
+        if (pending > 0) levels.push(pending);
+        return lineIndent;
+    }
+
+    // Blank out strings and comments; report an unclosed [[ / --[[ so following lines are skipped
+    function stripLua(line) {
+        let code = "", i = 0;
+        while (i < line.length) {
+            let c = line[i];
+            let longOpen = line.slice(i).match(/^(--)?\[(=*)\[/);
+            if (longOpen) {
+                let close = "]" + longOpen[2] + "]";
+                let end = line.indexOf(close, i + longOpen[0].length);
+                if (end === -1) return { code: code, openLong: close };
+                code += longOpen[1] ? " " : '""';
+                i = end + close.length;
+            } else if (c === "-" && line[i + 1] === "-") {
+                break;
+            } else if (c === '"' || c === "'") {
+                let j = i + 1;
+                while (j < line.length && line[j] !== c) j += line[j] === "\\" ? 2 : 1;
+                code += '""';
+                i = j + 1;
+            } else {
+                code += c;
+                i++;
+            }
+        }
+        return { code: code, openLong: null };
+    }
+
+    // Drag files from the file list onto a resource in the resource list to copy them there
+    let fileDrag = null;
+
+    function getDropResource(target) {
+        let item = target && target.closest && target.closest("#resources-list .list-item");
+        return item ? item.dataset.res : null;
+    }
+
+    document.addEventListener("mousemove", (e) => {
+        if (!fileDrag) return;
+        if (!fileDrag.ghost) {
+            if (Math.abs(e.clientX - fileDrag.x) + Math.abs(e.clientY - fileDrag.y) < 5) return;
+            if (!selectedFiles.includes(fileDrag.file)) {
+                selectedFiles = [fileDrag.file];
+                selectedFile = fileDrag.file;
+                updateFileVisualSelection();
+            }
+            fileDrag.files = selectedFiles.filter(f => f !== "meta.xml");
+            if (fileDrag.files.length === 0) { fileDrag = null; return; }
+            let g = fileDrag.ghost = document.createElement("div");
+            g.className = "drag-ghost";
+            g.innerText = fileDrag.files.length > 1 ? `📦 ${fileDrag.files.length} files` : `${getFileIcon(fileDrag.files[0])} ${fileDrag.files[0]}`;
+            document.body.appendChild(g);
+        }
+        fileDrag.ghost.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 14}px)`;
+        let res = getDropResource(e.target);
+        document.querySelectorAll("#resources-list .drop-target").forEach(el => { if (el.dataset.res !== res) el.classList.remove("drop-target"); });
+        if (res && res !== selectedResource) e.target.closest(".list-item").classList.add("drop-target");
+    });
+
+    document.addEventListener("mouseup", (e) => {
+        if (!fileDrag) return;
+        let drag = fileDrag;
+        fileDrag = null;
+        if (!drag.ghost) return;
+        drag.ghost.remove();
+        document.querySelectorAll("#resources-list .drop-target").forEach(el => el.classList.remove("drop-target"));
+        let targetRes = getDropResource(e.target);
+        if (!targetRes || targetRes === selectedResource) return;
+
+        trackActiveResource(targetRes);
+        showLoading(`Copying ${drag.files.length} file(s) to ${targetRes}...`);
+        if (drag.files.length === 1) {
+            triggerMTA("editor:copyFile", selectedResource, drag.files[0], targetRes, drag.files[0]);
+        } else {
+            triggerMTA("editor:copyMultipleFiles", selectedResource, drag.files.join("|"), targetRes);
+        }
+    });
 
     // ==========================================
     // ACTION MODALS: NEW, RENAME, DELETE, BACKUPS, LOGS
@@ -1264,13 +1803,43 @@
     function closePromptModal() {
         document.getElementById("prompt-modal").style.display = "none";
         activeModalAction = null;
+        pendingConfirm = null;
+    }
+
+    // In-page yes/no dialog (native confirm() is not reliable inside the MTA browser)
+    let pendingConfirm = null;
+    function askConfirm(title, confirmText, onYes) {
+        activeModalAction = "confirm";
+        pendingConfirm = onYes;
+        document.getElementById("prompt-title").innerText = title;
+        document.getElementById("prompt-input").style.display = "none";
+        let pBtn = document.getElementById("prompt-confirm-btn");
+        pBtn.innerText = confirmText;
+        pBtn.className = "btn-action btn-revert-file";
+        document.getElementById("prompt-modal").style.display = "flex";
+    }
+
+    function closeTabsOf(res, file) {
+        let id = res + "::" + file;
+        if (!openTabs.some(t => t.id === id)) return;
+        openTabs = openTabs.filter(t => t.id !== id);
+        if (activeTabId === id) {
+            if (openTabs.length > 0) switchTab(openTabs[openTabs.length - 1].id); else resetWorkspaceToEmpty();
+        } else {
+            renderTabs();
+        }
     }
 
     function confirmPromptModal() {
         if (!activeModalAction) return;
         let val = document.getElementById("prompt-input").value.trim();
-        
-        if (activeModalAction === "create") {
+
+        if (activeModalAction === "confirm") {
+            let cb = pendingConfirm;
+            closePromptModal();
+            if (cb) cb();
+            return;
+        } else if (activeModalAction === "create") {
             if (!val) return alert("Enter a valid file name!");
             showLoading("Creating file...");
             triggerMTA("editor:createFile", selectedResource, val);
@@ -1278,10 +1847,22 @@
             if (!val || val === selectedFile) return closePromptModal();
             showLoading("Renaming file...");
             triggerMTA("editor:renameFile", selectedResource, selectedFile, val);
+            // keep an open tab pointing at the renamed file, otherwise saving it would recreate the old name
+            let tab = openTabs.find(t => t.id === selectedResource + "::" + selectedFile);
+            if (tab) {
+                let newId = selectedResource + "::" + val;
+                if (activeTabId === tab.id) activeTabId = newId;
+                tab.id = newId;
+                tab.file = val;
+                renderTabs();
+            }
         } else if (activeModalAction === "delete") {
             let targets = selectedFiles.length > 0 ? selectedFiles : (selectedFile ? [selectedFile] : []);
             showLoading("Deleting file(s)...");
-            targets.forEach(f => triggerMTA("editor:deleteFile", selectedResource, f));
+            targets.forEach(f => {
+                triggerMTA("editor:deleteFile", selectedResource, f);
+                closeTabsOf(selectedResource, f);
+            });
         }
         closePromptModal();
     }
@@ -1488,11 +2069,12 @@
                 let val = editor.getValue();
                 let changed = (val !== tab.originalContent);
                 tab.content = val;
-                tab.isDirty = changed;
-                renderTabs();
+                if (tab.isDirty !== changed) { tab.isDirty = changed; renderTabs(); }
+                queueAutoSave(tab);
             }
         });
 
+        initColorWidgets();
         checkWelcomeStatus();
 
         setTimeout(() => { triggerMTA("editor:onUIReady"); }, 250);
@@ -1534,6 +2116,7 @@
         }
         checkWelcomeStatus();
         filterResources();
+        restoreOpenTabs();
     }
 
     function checkWelcomeStatus() {
@@ -1561,6 +2144,8 @@
 
         document.getElementById("copy-picker-wrapper").style.display = "flex";
         document.getElementById("editor-wrapper").style.display = "none";
+        document.getElementById("inspector-wrapper").style.display = "none";
+        document.getElementById("module-toolbar").style.display = "none";
         document.getElementById("empty-workspace-state").style.display = "none";
         document.getElementById("copy-filter-input").value = "";
         copyTargetSelectedRes = null;
@@ -1571,9 +2156,15 @@
     }
 
     function closeCopyPicker() {
-        document.getElementById("copy-picker-wrapper").style.display = "none";
-        if (activeTabId) {
+        let picker = document.getElementById("copy-picker-wrapper");
+        if (picker.style.display === "none" || !picker.style.display) return;
+        picker.style.display = "none";
+        let tab = openTabs.find(t => t.id === activeTabId);
+        if (tab && tab.isInspector) {
+            document.getElementById("inspector-wrapper").style.display = "block";
+        } else if (tab) {
             document.getElementById("editor-wrapper").style.display = "block";
+            document.getElementById("module-toolbar").style.display = "flex";
         } else {
             document.getElementById("empty-workspace-state").style.display = "flex";
         }
@@ -1651,23 +2242,88 @@
     function showLoading(txt) { document.getElementById('loading-text').innerText = txt; document.getElementById('loading-overlay').style.display = 'flex'; }
     function hideLoading() { document.getElementById('loading-overlay').style.display = 'none'; }
     function actionComplete() { hideLoading(); }
-    function updateStatus(txt, col) { document.getElementById("status-text").innerText = txt; if(col) document.querySelector(".statusbar").style.background = col; }
-    function setCategoryFilter(cat) { activeCategoryFilter = cat; document.querySelectorAll(".sidebar .filter-chip").forEach(c => c.classList.remove("active")); document.getElementById("filter-chip-" + cat).classList.add("active"); filterResources(); }
+    // Without a color the bar falls back to the accent color; "important" is needed to beat the accent style tag
+    function updateStatus(txt, col) {
+        document.getElementById("status-text").innerText = txt;
+        let bar = document.querySelector(".statusbar");
+        if (col) bar.style.setProperty("background-color", col, "important"); else bar.style.removeProperty("background-color");
+    }
     function switchSettingsTab(tab) { document.querySelectorAll(".settings-tab-btn").forEach(b => b.classList.remove("active")); document.getElementById("btn-tab-" + tab).classList.add("active"); document.getElementById("settings-pane-general").style.display = (tab === "general" ? "block" : "none"); document.getElementById("settings-pane-keybinds").style.display = (tab === "keybinds" ? "block" : "none"); }
     function openSettingsModal() { document.getElementById("settings-modal").style.display = "flex"; }
     function closeSettingsModal() { document.getElementById("settings-modal").style.display = "none"; }
     function attemptCloseEditor() { triggerMTA("editor:onRequestClose"); }
     
-    function attemptCloseTab(id) { 
-        openTabs = openTabs.filter(t => t.id !== id); 
-        if (openTabs.length > 0) {
-            switchTab(openTabs[openTabs.length - 1].id); 
-        } else { 
-            resetWorkspaceToEmpty();
-        } 
+    function attemptCloseTab(id) {
+        let tab = openTabs.find(t => t.id === id);
+        if (tab && tab.isDirty) {
+            return askConfirm(`'${tab.file}' has unsaved changes. Close it anyway?`, "Discard Changes", () => closeTab(id));
+        }
+        closeTab(id);
     }
 
-    function saveActiveTab() { if (!activeTabId || !isCurrentUserAdmin) return; let tab = openTabs.find(t => t.id === activeTabId); tab.originalContent = editor.getValue(); tab.isDirty = false; trackActiveResource(tab.res); renderTabs(); triggerMTA("editor:saveFile", tab.res, tab.file, editor.getValue()); }
+    function closeTab(id) {
+        openTabs = openTabs.filter(t => t.id !== id);
+        if (openTabs.length > 0) {
+            switchTab(openTabs[openTabs.length - 1].id);
+        } else {
+            resetWorkspaceToEmpty();
+        }
+    }
+
+    function saveActiveTab() {
+        let tab = openTabs.find(t => t.id === activeTabId);
+        if (tab) saveTab(tab, false);
+    }
+
+    function saveTab(tab, force) {
+        if (!tab || tab.isInspector || !isCurrentUserAdmin) return;
+        clearTimeout(autoSaveTimer);
+        let content = tab.id === activeTabId ? editor.getValue() : tab.content;
+        tab.lastSavedContent = tab.originalContent;
+        tab.originalContent = content;
+        tab.isDirty = false;
+        trackActiveResource(tab.res);
+        renderTabs();
+        triggerMTA("editor:saveFile", tab.res, tab.file, content, document.getElementById("pref-autorestart").checked, tab.baseHash || "", force ? "1" : "");
+    }
+
+    function findTab(res, file) { return openTabs.find(t => t.id === res + "::" + file); }
+
+    function markUnsaved(tab) {
+        if (!tab || tab.lastSavedContent === undefined) return;
+        tab.originalContent = tab.lastSavedContent;
+        tab.isDirty = true;
+        renderTabs();
+    }
+
+    // Called by client.lua when the Lua syntax check rejects the save
+    function onSaveFailed(res, file, err) {
+        markUnsaved(findTab(res, file));
+        updateStatus("Syntax error, not saved: " + err, "#ff5252");
+    }
+
+    // Called when the file on the server changed since it was opened here (e.g. another admin saved it)
+    function onSaveConflict(res, file) {
+        let tab = findTab(res, file);
+        markUnsaved(tab);
+        updateStatus("Not saved: " + file + " was changed on the server", "#ff9800");
+        if (tab) askConfirm(`'${file}' was changed on the server since you opened it (another admin, a restore or a copy). Overwrite it with your version?`, "Overwrite", () => saveTab(tab, true));
+    }
+
+    // Called after a successful save with the hash of what is now on disk
+    function onFileSaved(res, file, hash) {
+        let tab = findTab(res, file);
+        if (tab) tab.baseHash = hash;
+        updateStatus("Saved " + file, "#4CAF50");
+        setTimeout(() => updateStatus("Ready"), 2000);
+    }
+
+    let autoSaveTimer = null;
+    function queueAutoSave(tab) {
+        clearTimeout(autoSaveTimer);
+        if (!document.getElementById("pref-autosave").checked || !tab.isDirty) return;
+        autoSaveTimer = setTimeout(() => { if (tab.isDirty && openTabs.includes(tab)) saveTab(tab, false); }, 2500);
+    }
     function revertActiveTab() { if (!activeTabId || !isCurrentUserAdmin) return; let tab = openTabs.find(t => t.id === activeTabId); if(!tab.isInspector){ editor.setValue(tab.originalContent); tab.isDirty = false; renderTabs(); } }
     function triggerCheckUpdate() { triggerMTA("editor:checkUpdate"); }
 </script>
