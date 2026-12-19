@@ -1,5 +1,5 @@
 <meta>
-    <info author="ZUNII" name="Dynamic Resource Editor (VS Style)" type="script" version="3.1" />
+    <info author="ZUNII" name="Dynamic Resource Editor (VS Style)" type="script" version="3.2" />
     <min_mta_version server="1.6" client="1.5.9" />
 
     <script src="server.lua" type="server" />

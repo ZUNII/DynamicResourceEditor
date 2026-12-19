@@ -438,6 +438,7 @@
                         <div onclick="insertTemplate('rotmod')">Rotation Modifier Marker</div>
                         <div onclick="insertTemplate('revblow')">Reverse Blow Marker</div>
                         <div onclick="insertTemplate('fix')">Fix Marker</div>
+                        <div onclick="insertTemplate('music')">Music</div>
                     </div>
                 </div>
 
@@ -616,7 +617,7 @@
 <div id="welcome-modal">
     <div class="welcome-card">
         <div class="welcome-header">
-            <h2>&#10024; Welcome to DRE v3.1</h2>
+            <h2>&#10024; Welcome to DRE v3.2</h2>
             <span style="font-size:11px; background:var(--accent); color:#fff; padding:3px 8px; border-radius:12px; font-weight:bold;">Changelog</span>
         </div>
         <div class="welcome-body">
@@ -645,7 +646,7 @@
                 <div class="welcome-feature-icon">&#127919;</div>
                 <div class="welcome-feature-text">
                     <h4>Object Selector &amp; Templates</h4>
-                    <p>Far away markers can now be selected. Inserted snippets and templates get numbered names so repeated inserts never overwrite each other. New "Fix Marker" template.</p>
+                    <p>Far away markers can now be selected. Inserted snippets and templates get numbered names so repeated inserts never overwrite each other. New "Fix Marker" and "Music" templates.</p>
                 </div>
             </div>
             <div class="welcome-feature-item">
@@ -692,7 +693,7 @@
 </div>
 
 <script>
-    let CURRENT_DRE_VERSION = "3.1";
+    let CURRENT_DRE_VERSION = "3.2";
 
     let editor;
     let allResources = [];
@@ -779,6 +780,38 @@
             snippet = `-- BW Bounce Marker\nlocal bwMarker = createMarker(0, 0, 0, "corona", 4.0, 0, 0, 0, 0)\naddEventHandler("onClientMarkerHit", bwMarker, function(hitPlayer)\n    if hitPlayer == localPlayer and isPedInVehicle(hitPlayer) then\n        local veh = getPedOccupiedVehicle(hitPlayer)\n        local vx, vy, vz = getElementVelocity(veh)\n        setElementVelocity(veh, -vx, -vy, -vz)\n    end\nend)\n`;
         } else if (type === "slowmo") {
             snippet = `-- SlowMo Marker\nlocal sMarker = createMarker(0, 0, 0, "corona", 2.25, 255, 255, 255, 255)\naddEventHandler("onClientMarkerHit", sMarker, function(hitPlayer)\n    if hitPlayer == localPlayer then setGameSpeed(0.4) end\nend)\n`;
+        } else if (type === "music") {
+            snippet = `-- Music
+local Music = false
+
+addEventHandler("onClientResourceStart", getResourceRootElement(getThisResource()), function()
+    Music = playSound("music.mp3", true)
+    setRadioChannel(0)
+end)
+
+addEventHandler("onClientPlayerRadioSwitch", getRootElement(), function()
+    if getRadioChannel() > 0 then
+        setRadioChannel(0)
+    end
+    cancelEvent()
+end)
+
+addEventHandler("onClientPlayerVehicleEnter", getRootElement(), function()
+    setRadioChannel(0)
+    cancelEvent()
+end)
+
+addCommandHandler("music", function()
+    if Music then
+        if getSoundVolume(Music) == 0 then
+            setSoundVolume(Music, 1)
+        elseif getSoundVolume(Music) == 1 then
+            setSoundVolume(Music, 0)
+        end
+    end
+end)
+bindKey("m", "down", "music")
+`;
         } else if (type === "fix") {
             snippet = `-- Fix Marker
 function Markers()

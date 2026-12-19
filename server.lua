@@ -7,8 +7,8 @@ local allowedExtensions = {
     ["dff"] = true, ["txd"] = true, ["col"] = true, ["ifp"] = true, ["wav"] = true, ["mp3"] = true
 }
 
-local CURRENT_VERSION = "3.1"
-local CURRENT_VERSION_NUM = 3.1
+local CURRENT_VERSION = "3.2"
+local CURRENT_VERSION_NUM = 3.2
 local GITHUB_RAW_URL = "https://raw.githubusercontent.com/ZUNII/DynamicResourceEditor/main/"
 
 local FILES_TO_UPDATE = {
