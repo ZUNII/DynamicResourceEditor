@@ -36,10 +36,6 @@ Dynamic Resource Editor (DRE) is a code editor and file manager inside **Multi T
   </tr>
 </table>
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/49d59ac2-732e-4c99-9020-902de197dcd9" width="100%" alt="Screenshot of the editor in the game">
-</p>
-
 * **Tabs:** Edit several files at once. Open tabs come back when you reopen the editor.
 * **File Manager:** Create, delete, rename and copy files. The `meta.xml` is updated for you.
 * **Batch Copy:** Select several files with `Ctrl` and copy them, with search, filters (All, Maps, Scripts, Shaders) and your 5 most recent targets.
